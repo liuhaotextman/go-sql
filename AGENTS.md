@@ -1,1 +1,3 @@
 项目的本身目的是为了用go写一个支持ACID的数据库
+
+开发文档：DEVELOPMENT.md
