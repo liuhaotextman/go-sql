@@ -8,6 +8,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/samber/lo"
 )
 
 type table struct {
@@ -65,15 +67,14 @@ func (db *database) createTable(stmt string) (string, error) {
 		return "", fmt.Errorf("table %q already exists", name)
 	}
 
-	columns := splitCSV(rest[open+1 : close])
+	columns := lo.Map(splitCSV(rest[open+1:close]), func(col string, _ int) string {
+		return normalizeName(col)
+	})
 	if len(columns) == 0 {
 		return "", errors.New("at least one column is required")
 	}
-	for i, col := range columns {
-		columns[i] = normalizeName(col)
-		if columns[i] == "" {
-			return "", errors.New("column name cannot be empty")
-		}
+	if lo.Contains(columns, "") {
+		return "", errors.New("column name cannot be empty")
 	}
 
 	db.tables[name] = &table{columns: columns}
@@ -100,12 +101,11 @@ func (db *database) insertInto(stmt string) (string, error) {
 		return "", errors.New("values must be wrapped in parentheses")
 	}
 
-	values := splitCSV(valuesPart[1 : len(valuesPart)-1])
+	values := lo.Map(splitCSV(valuesPart[1:len(valuesPart)-1]), func(value string, _ int) string {
+		return unquote(strings.TrimSpace(value))
+	})
 	if len(values) != len(tbl.columns) {
 		return "", fmt.Errorf("got %d values, expected %d", len(values), len(tbl.columns))
-	}
-	for i, value := range values {
-		values[i] = unquote(strings.TrimSpace(value))
 	}
 
 	tbl.rows = append(tbl.rows, values)
@@ -136,10 +136,9 @@ func (db *database) selectFrom(stmt string) (string, error) {
 	var out strings.Builder
 	writeRow(&out, selected.names)
 	for _, row := range tbl.rows {
-		values := make([]string, 0, len(selected.indexes))
-		for _, idx := range selected.indexes {
-			values = append(values, row[idx])
-		}
+		values := lo.Map(selected.indexes, func(idx int, _ int) string {
+			return row[idx]
+		})
 		writeRow(&out, values)
 	}
 	if len(tbl.rows) == 0 {
@@ -153,10 +152,7 @@ func (db *database) listTables() string {
 		return "(no tables)"
 	}
 
-	names := make([]string, 0, len(db.tables))
-	for name := range db.tables {
-		names = append(names, name)
-	}
+	names := lo.Keys(db.tables)
 	sort.Strings(names)
 	return strings.Join(names, "\n")
 }
@@ -181,11 +177,7 @@ type columnSelection struct {
 func selectedColumns(columns []string, fieldsPart string) (columnSelection, error) {
 	fieldsPart = strings.TrimSpace(fieldsPart)
 	if fieldsPart == "*" {
-		indexes := make([]int, len(columns))
-		for i := range columns {
-			indexes[i] = i
-		}
-		return columnSelection{names: columns, indexes: indexes}, nil
+		return columnSelection{names: columns, indexes: lo.Range(len(columns))}, nil
 	}
 
 	fields := splitCSV(fieldsPart)
@@ -195,8 +187,10 @@ func selectedColumns(columns []string, fieldsPart string) (columnSelection, erro
 	}
 	for _, field := range fields {
 		field = normalizeName(field)
-		idx := indexOf(columns, field)
-		if idx < 0 {
+		_, idx, ok := lo.FindIndexOf(columns, func(col string) bool {
+			return col == field
+		})
+		if !ok {
 			return columnSelection{}, fmt.Errorf("unknown column %q", field)
 		}
 		selection.names = append(selection.names, columns[idx])
@@ -296,15 +290,6 @@ func unquote(value string) string {
 func writeRow(out *strings.Builder, values []string) {
 	out.WriteString(strings.Join(values, " | "))
 	out.WriteByte('\n')
-}
-
-func indexOf(values []string, want string) int {
-	for i, value := range values {
-		if value == want {
-			return i
-		}
-	}
-	return -1
 }
 
 func main() {
